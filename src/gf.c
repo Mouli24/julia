@@ -6501,8 +6501,26 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
             }
         }
     }
-    // then scan everything
-    if (!jl_typemap_intersection_visitor(jl_atomic_load_relaxed(&mt->defs), 0, &env.match) && env.t == jl_an_empty_vec_any) {
+    // then scan everything, again if a list in the table was converted meanwhile (see
+    // jl_typemap_relinks_begin), from the state it starts in
+    int found;
+    while (1) {
+        size_t relinks = jl_typemap_relinks_begin();
+        found = jl_typemap_intersection_visitor(jl_atomic_load_relaxed(&mt->defs), 0, &env.match);
+        if (jl_typemap_relinks_settled(relinks))
+            break;
+        env.match.search_bottom = 0;
+        env.match.min_valid = *min_valid;
+        env.match.max_valid = *max_valid;
+        env.match.ti = NULL;
+        env.match.env = jl_emptysvec;
+        env.match.issubty = 0;
+        env.lim = lim;
+        env.t = jl_an_empty_vec_any;
+        env.matc = NULL;
+        jl_gc_safepoint();
+    }
+    if (!found && env.t == jl_an_empty_vec_any) {
         JL_GC_POP();
         // if we return early without returning methods, lim was proven to be exceeded
         // during the search set only the min/max valid collected from matching

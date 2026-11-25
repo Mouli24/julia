@@ -2407,6 +2407,26 @@ jl_typemap_entry_t *jl_typemap_alloc(
         jl_tupletype_t *type, jl_svec_t *guardsigs,
         jl_value_t *newvalue, size_t min_world, size_t max_world) JL_CANSAFEPOINT;
 
+// Converting a list of entries into a level relinks its entries in place, so a walk of a
+// typemap that does not hold its writer's lock (a method table, by ml_matches) can miss
+// entries meanwhile, and so find no method, or a less specific one, for a call. Such a walk
+// takes `r = jl_typemap_relinks_begin()` first and walks again unless
+// `jl_typemap_relinks_settled(r)` after; between walks it must reach a safepoint, since the
+// conversion allocates.
+extern _Atomic(size_t) jl_typemap_relinks_started;
+extern _Atomic(size_t) jl_typemap_relinks_finished;
+STATIC_INLINE size_t jl_typemap_relinks_begin(void) JL_NOTSAFEPOINT
+{
+    size_t finished = jl_atomic_load_acquire(&jl_typemap_relinks_finished);
+    size_t started = jl_atomic_load_acquire(&jl_typemap_relinks_started);
+    return started == finished ? started : (size_t)-1; // -1: one is under way
+}
+STATIC_INLINE int jl_typemap_relinks_settled(size_t r) JL_NOTSAFEPOINT
+{
+    jl_fence(); // the walk's loads come before this one
+    return r != (size_t)-1 && jl_atomic_load_relaxed(&jl_typemap_relinks_started) == r;
+}
+
 struct jl_typemap_assoc {
     // inputs
     jl_value_t *const types;

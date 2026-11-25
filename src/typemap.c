@@ -15,6 +15,10 @@
 extern "C" {
 #endif
 
+// conversions of a list into a level begun and finished (see jl_typemap_insert_generic)
+_Atomic(size_t) jl_typemap_relinks_started = 0;
+_Atomic(size_t) jl_typemap_relinks_finished = 0;
+
 // compute whether the specificity of this type is equivalent to Any in the sort order
 static int jl_is_any(jl_value_t *t1)
 {
@@ -1672,9 +1676,14 @@ static void jl_typemap_insert_generic(
 
     unsigned count = jl_typemap_list_count_locked((jl_typemap_entry_t*)ml);
     if (count > MAX_METHLIST_COUNT) {
+        // relinks the list's entries into the new level in place: a walk meanwhile that
+        // holds no lock can miss some of them, so it looks again (see jl_typemap_relinks_begin)
+        jl_atomic_fetch_add_relaxed(&jl_typemap_relinks_started, 1);
+        jl_fence_release();
         ml = jl_method_convert_list_to_cache(
             map, (jl_typemap_entry_t*)ml, tparam, offs, doublesplit != NULL);
         jl_gc_write_atomic(parent, *pml, jl_value_t, ml, release);
+        jl_atomic_fetch_add(&jl_typemap_relinks_finished, 1);
         if (doublesplit)
             jl_typemap_memory_insert_(map, (_Atomic(jl_genericmemory_t*)*)pml, doublesplit, newrec, parent, 0, offs, NULL);
         else
